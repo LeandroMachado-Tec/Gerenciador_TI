@@ -13,7 +13,7 @@ moderna (React + Vite) empacotada como aplicativo Windows (Electron).
 | --- | --- |
 | **Gerenciador RustDesk** | Consultar usuários (C$), Verificar máquina, Configurar (TOML para todos os perfis + LocalService + senha + reinício do serviço), Instalar/Atualizar (repositório de rede), Desinstalar (MSI/x86/WMIC/Registro), Histórico e Logs |
 | **Gerenciador de Painéis** | Cadastro de painéis por local/unidade (CSV na rede ou em diretório próprio), número de série, modelo do equipamento, dias ligado e acesso com 1 clique pelo RustDesk |
-| **Credenciais** | Armazenamento criptografado (DPAPI/safeStorage), validação de logon de rede + permissão administrativa por grupos do AD (`\\rdfscl01\tax$\M\ArquivosAtualizados\members.csv`), bloqueio de ADM local/domínio, alerta de senha expirada, revalidação a cada 30 min |
+| **Credenciais** | Armazenamento criptografado (DPAPI/safeStorage), validação de logon de rede + permissão administrativa por grupos do AD (arquivo de rede com a lista de grupos), bloqueio de ADM local/domínio, alerta de senha expirada, revalidação a cada 30 min |
 | **IP Scanner** | Varredura por Faixa de IP ou CIDR (60 threads), MAC/fabricante (ARP+OUI), hostname (DNS/NBT), RustDesk instalado/configurado/versão/atualização, Tasy Native instalado/versão/atualização, usuários, serial (WMIC), colunas configuráveis, cancelamento |
 | **ADM Local** | Criar usuário ADM, alterar senha, excluir usuário + perfil, consultar status — via C$ + `schtasks` remoto como SYSTEM, console colorido e cancelamento |
 | **Tasy Manager** | Verificar instalação/versão do Tasy Native, Instalar, Reinstalar, Desinstalar e Limpar Cache (`.heimdall\modules` + cache dos perfis) — via C$ + `schtasks` remoto como SYSTEM |
@@ -40,39 +40,45 @@ npm run dist:portable   # .exe portátil (sem instalação)
 
 ## Atualização automática
 
-**Fluxo atual — pasta na rede (ativo):**
+**Ordem de consulta: pasta de rede primeiro, releases do GitHub como reserva.**
 
 1. Gere a nova versão: `Gerar_EXE.bat`
 2. Publique na rede: `Publicar_Versao.bat` (copia `Setup.exe`, `latest.yml` e `.blockmap`
-   para `\\rdfscl01\tax$\M\Programas\GerenciadorTI\`)
+   para a pasta de versões na rede — o caminho é configurado em
+   `src/main/core/updater.ts` e não é exibido na interface)
 3. Quem tiver uma versão antiga recebe, ao abrir o app, o aviso
    *"Nova versão disponível. Deseja atualizar agora?"*
    - **Sim, atualizar** → mostra a **barra de progresso da atualização**
      (percentual, MB transferidos, velocidade e tempo restante), baixa o instalador da
      rede em blocos, mostra as etapas *Preparando → Baixando instalador → Instalando →
      Concluído* e fecha o app quando o instalador (NSIS `/S`) assume
-    - **Agora não** → continua na versão atual (pergunta de novo na próxima abertura)
-    - Também é possível verificar manualmente pelo botão **Verificar se há atualizações**
-      no rodapé da barra lateral (ícone de sincronização) ou pelo botão de revalidação
-      no topo da tela
+   - **Agora não** → continua na versão atual (pergunta de novo na próxima abertura)
+   - Também é possível verificar manualmente pelo botão **Verificar se há atualizações**
+     no rodapé da barra lateral (ícone de sincronização) ou pelo botão de revalidação
+     no topo da tela
 
+### Reserva: releases do GitHub
 
-A pasta de publicação é configurada em `src/main/core/updater.ts` (`PASTA_ATUALIZACOES`).
+Quando a pasta de rede **não está acessível** (servidor fora do ar, computador sem
+acesso à rede), o app procura a versão mais recente pela API do GitHub
+(`LeandroMachado-Tec/Gerenciador_TI`) e baixa o instalador da release.
 
-**Fluxo futuro — servidor HTTP (electron-updater):**
-
-Se a TI disponibilizar uma pasta web, basta trocar a URL em `package.json → build.publish`
-e publicar os mesmos arquivos — o `electron-updater` já está integrado e passa a cuidar
-de tudo (verificação, download com progresso e instalação).
+- A origem encontrada aparece no aviso de atualização (**pasta de rede** ou
+  **GitHub (releases)**).
+- Anexe o `latest.yml` (gerado junto com o instalador) à release do GitHub: é ele que
+  traz o `sha512` do instalador. Com o `sha512` disponível, o instalador é conferido
+  **antes** de ser executado — se a assinatura não bater, o arquivo é descartado e a
+  atualização é abortada. Sem o `latest.yml`, o instalador é baixado por HTTPS, mas
+  **sem** a conferência do hash.
+- A mesma reserva vale para a aba **ADMIN** (botão **Forçar Atualização**): o
+  instalador é baixado do GitHub para o computador do operador e copiado para a
+  máquina de destino.
 
 ## Permissão administrativa (grupos do Active Directory)
 
 A credencial é considerada administrativa quando o usuário pertence a **qualquer grupo**
-listado no arquivo de rede:
-
-```
-\\rdfscl01\tax$\M\ArquivosAtualizados\members.csv
-```
+listado no arquivo de rede com os grupos do AD. O caminho é configurado em
+`src/main/core/adGroups.ts` e não é exibido na interface.
 
 - O arquivo tem um grupo por linha (a primeira linha é o cabeçalho e é ignorada).
 - A consulta ao AD usa `Get-ADGroupMember -Recursive` (grupos aninhados) e para na
@@ -93,7 +99,7 @@ Aba disponível logo abaixo de **ADM Local**, portada do `TasyManager/main.py` (
 | Ação | Comportamento |
 | --- | --- |
 | **Verificar** | Localiza `\\<host>\c$\Program Files\Philips EMR\TasyNative\TasyNative.exe` e lê a versão (`FileVersion`) |
-| **Instalar** | Copia o MSI de `\\rdfscl01\tax$\M\Programas\TasyNative-5.7.0-win-x64.msi` para `\\<host>\c$\Temp` e executa `msiexec /i C:\Temp\TasyNative.msi /qn /norestart` |
+| **Instalar** | Copia o MSI do Tasy Native da pasta de programas da rede para `\\<host>\c$\Temp` e executa `msiexec /i C:\Temp\TasyNative.msi /qn /norestart` |
 | **Reinstalar** | Desinstala, aguarda 15 s e instala novamente |
 | **Desinstalar** | Executa rotina de remoção como SYSTEM (`Get-Package` + fallback no registro de desinstalação) e confirma pelo arquivo de retorno |
 | **Limpar Cache** | Localiza os perfis com Tasy Native, encerra processos Tasy e remove `.heimdall\modules` e o restante do cache de cada perfil |
@@ -184,13 +190,13 @@ painéis de atendimento (separados por local/unidade).
 
 ### Tela principal
 
-- **Setor**: as opções do campo *Setor* vêm do arquivo
-  `\\rdfscl01\tax$\M\ArquivosAtualizados\setores.csv` (um setor por linha, com o
-  cabeçalho `setor` na primeira). Se o arquivo estiver indisponível, o app usa os
-  setores já cadastrados nos painéis.
+- **Setor**: as opções do campo *Setor* vêm do arquivo de rede com a lista de setores
+  (um setor por linha, com o cabeçalho `setor` na primeira). O caminho é configurado em
+  `src/main/core/paineis.ts` e não é exibido na interface. Se o arquivo estiver
+  indisponível, o app usa os setores já cadastrados nos painéis.
 - **Local de Painéis**: `Diretório Local` (pasta escolhida no próprio computador) ou
-  `Pasta Compartilhada` (caminho fixo da rede, definido em `src/main/core/paineis.ts` —
-  padrão `\\rdfscl01\tax$\M\Paineis`; nesta opção o caminho não é exibido nem editável).
+  `Pasta Compartilhada` (caminho fixo da rede, definido em `src/main/core/paineis.ts`;
+  nesta opção o caminho não é exibido nem editável).
 - **Hostname/IP**, **Local** e **Setor**: os campos de Local e Setor são caixas de combinação
   com filtro (digitável e com as opções já usadas).
 - **Nome do Painel**: nome livre exibido no título do card (quando vazio, mostra o hostname).
@@ -293,7 +299,7 @@ Quando a varredura termina (100%), a tabela ganha uma barra de filtros:
 - As novas colunas do Tasy já vêm habilitadas; podem ser desligadas a qualquer
   momento nas configurações da tela.
 - "Atualização Disponível (Tasy)" compara a versão instalada com a versão mais
-  recente encontrada em `\\rdfscl01\tax$\M\Programas` (ex.: `Sim (5.8.0)`).
+  recente encontrada na pasta de programas da rede (ex.: `Sim (5.8.0)`).
 
 ## Ajustes da versão 1.0.17
 
@@ -316,6 +322,46 @@ Quando a varredura termina (100%), a tabela ganha uma barra de filtros:
 | Botão **Cancelar Operação** | Cancela a instalação/desinstalação remota em andamento |
 | Botão do Tasy com rótulo dinâmico | **Instalar / Atualizar / Desatualizar** conforme a versão do Tasy Native na rede |
 | Sondagem automática do destino | Ao sair do campo **Hostname ou IP**, o app consulta a versão do RustDesk no destino e mostra o resultado logo abaixo do campo: **RustDesk instalado no destino - versão X**, **RustDesk não está instalado no destino**, **Sem acesso ao compartilhamento administrativo do destino** ou o aviso de **credenciais não informadas** (nenhuma consulta é feita sem usuário e senha) |
+| Aba **ADMIN** | Nova aba (visível apenas para ADM 1/ADM 2) com o cadastro das contas liberadas, o nível e o estado de cada conta, os hostnames utilizados e as versões do programa |
+| Níveis de conta | O acesso passa a ser definido pelo cadastro `Users.csv`: **ADM 1**, **ADM 2**, **ADM LOCAL**, **USER** e **USER_P** |
+| Autor / Colaborador | O popup **Sobre** passou a exibir **Autor: Leandro.silvap** e a nova linha **Colaborador: Gustavos.azevedo e Luig.lourenco**. Todas as menções a "Machado_Scripts" dentro do programa foram trocadas por "Leandro.silvap" |
+
+### Aba ADMIN — contas liberadas
+
+O cadastro fica no arquivo de rede de contas liberadas (`Users.csv`; o caminho é
+configurado em `src/main/core/contas.ts` e não é exibido na interface):
+
+```
+Usuário,nivel,estado da conta,Hostnames,Versão do Programa
+leandro.silvap.adm,ADM 1,Ativa,HBD2-TISSSTI09,1.0.17
+```
+
+- Ao abrir o programa, a conta configurada nas **Credenciais** é lida (e cadastrada, se ainda
+  não existir) junto com o hostname e a versão em uso — é assim que o ADM acompanha quem usa o
+  programa e em qual versão.
+- **Nível padrão**: login com `.adm` no nome ou integrante dos grupos do arquivo de rede
+  de grupos do AD → `USER_P`; demais logins → `USER`.
+  O `ADM 1` é definido no próprio cadastro.
+- **Conta Inativa**: o programa avisa ("entre em contato com leandro.silvap@rededor.com.br pelo
+  Teams") e é encerrado — a verificação acontece ao abrir, ao salvar as credenciais e a cada
+  30 minutos.
+- **Visualizar (Hostnames)**: mostra os computadores registrados para a conta.
+- **Visualizar (Versão do Programa)**: tabela com hostname, versão e o botão
+  **Forçar Atualização**, que fecha o Gerenciador TI no computador remoto e instala a versão
+  mais recente publicada na pasta de versões da rede (ou, como reserva, na release do GitHub).
+
+### Permissões por nível de conta
+
+| Recurso | ADM 1 | ADM 2 | USER_P | ADM LOCAL | USER |
+| --- | --- | --- | --- | --- | --- |
+| Aba ADMIN (ver e gerenciar contas) | ✅ | ✅ | ❌ | ❌ | ❌ |
+| Alterar/desativar conta **ADM 1** | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Operações remotas (RustDesk, Scanner, Tasy) | ✅ | ✅ | ✅ | ❌ | ✅ |
+| Gerenciar ADM Local | ✅ | ✅ | ✅ | ❌ | ❌ |
+| Cadastrar/editar/excluir painéis na **Pasta Compartilhada** | ✅ | ✅ | ❌ | ❌ | ❌ |
+| Cadastrar/editar/excluir painéis no **Diretório Local** | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Atualizar informações dos painéis | ✅ | ✅ | ✅ | ❌ | ✅ |
+| Outlook | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 Além disso, foram corrigidos ícones que não apareciam (quadrado, copiar e servidor) por
 caminhos SVG inválidos.
@@ -346,10 +392,11 @@ em PowerShell (`TestesRustDesk.ps1`). O que mudou:
 
 ### Repositório de instaladores (rede)
 
-Pasta raiz: `\\rdfscl01\tax$\M\Programas\Rustdesk`
+Pasta raiz: o repositório de instaladores do RustDesk na pasta de programas da rede
+(o caminho é configurado em `src/main/core/rustdesk.ts` e não é exibido na interface):
 
 ```
-\\rdfscl01\tax$\M\Programas\Rustdesk\
+<repositorio-do-rustdesk>\
 ├── 1.5.3\
 │   ├── rustdesk-1.5.3-x86_64.exe
 │   └── rustdesk-1.5.3-x86_64.msi
@@ -367,6 +414,84 @@ Pasta raiz: `\\rdfscl01\tax$\M\Programas\Rustdesk`
   fazer downgrade.
 - A caixa de seleção da tela do RustDesk é preenchida com todas as versões encontradas
   e já vem com a **mais recente** selecionada.
+
+## Ajustes da versão 1.0.20
+
+### Atualização com reserva no GitHub
+
+A verificação de atualização passou a consultar **duas fontes**, nessa ordem:
+
+1. **Pasta de rede** (preferencial) — o `latest.yml` publicado continua sendo a
+   fonte principal, exatamente como antes.
+2. **Releases do GitHub** (reserva) — quando a pasta de rede não responde, o app
+   consulta a API do repositório `LeandroMachado-Tec/Gerenciador_TI`, escolhe a
+   release mais recente (ignorando rascunhos) e baixa o instalador pela internet.
+
+Detalhes:
+
+- O aviso de atualização mostra a **origem** da versão: *pasta de rede* ou
+  *GitHub (releases)*.
+- O instalador é conferido pelo **sha512** publicado no `latest.yml` **antes** de ser
+  executado. Se a assinatura não bater, o arquivo é descartado e a atualização é
+  abortada — isso vale para as duas origens.
+- Para a reserva do GitHub ter a conferência de hash, anexe o `latest.yml` à
+  release (o mesmo arquivo gerado pelo `Publicar_Versao.bat`). Sem ele, o
+  instalador é baixado por HTTPS, mas sem conferência de hash.
+- A busca usa a *listagem* de releases (e não a rota `latest`), para continuar
+  funcionando quando a release mais recente está marcada como pré-release.
+- A aba **ADMIN** (**Forçar Atualização**) também usa a reserva: o instalador é
+  baixado do GitHub para o computador do operador e copiado para a máquina de
+  destino.
+
+### electron-updater removido
+
+O bloco do `electron-updater` (que apontava para um servidor de exemplo com
+`autoDownload` ligado) foi removido do `src/main/index.ts`, junto com o `publish`
+de exemplo do `package.json`. A atualização agora passa por um único caminho, com
+progresso e verificação de integridade próprios.
+
+### README sem caminhos de rede
+
+Todos os caminhos explícitos de pasta de rede foram removidos deste documento:
+agora são citados apenas o arquivo, a finalidade e o módulo do código onde a
+configuração fica (o caminho real continua no código e nunca é exibido na
+interface).
+
+## Ajustes da versão 1.0.19
+
+### Velocidade da busca de informações da máquina
+
+A sondagem automática do RustDesk (campo **Hostname ou IP**) e o botão
+**Verificar Máquina** ficaram bem mais rápidos. Antes, cada consulta subia uma
+**tarefa agendada remota** (`schtasks`) no destino, com reserva em WMI/DCOM,
+WSMan e `wmic`, e só então lia o resultado: de 4 segundos a mais de um minuto
+por máquina.
+
+Agora a consulta segue esta ordem:
+
+1. **Leitura direta do executável** pelo compartilhamento administrativo
+   (`\\host\c$\Program Files\RustDesk\RustDesk.exe`): o `FileVersion` do
+   arquivo é lido em poucos milissegundos.
+2. **Coleta completa** (registro, serviço, instalador) somente quando o
+   executável não está nos caminhos padrão, isto é, quando o RustDesk foi
+   instalado em uma pasta personalizada.
+
+Outras otimizações:
+
+- A sessão do compartilhamento já montada é **reaproveitada** por até 5 minutos,
+  evitando refazer o `net use` a cada consulta.
+- O arquivo de resultado da coleta remota é lido **antes** da espera, com
+  intervalos de 250 ms (antes havia 1 s de espera fixa antes da primeira leitura).
+- A consulta do serviço (`sc \\host query rustdesk`) roda **em paralelo** com a
+  leitura do arquivo de estado.
+
+### Tempo ligado não é mais apagado quando a coleta falha
+
+Quando a coleta do equipamento falha parcialmente, os valores anteriores de
+**dias ligado** e **horas ligado** são mantidos. O tempo ligado só é
+sobrescrito quando o dado foi realmente obtido no destino (`LastBootUpTime`
+disponível). Vale tanto na atualização em lote quanto no botão **Atualizar
+informações** do painel.
 
 ## Estrutura
 
